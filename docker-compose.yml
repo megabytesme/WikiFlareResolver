@@ -1,0 +1,24 @@
+﻿networks:
+  resolver_net:
+    driver: bridge
+services:
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    expose:
+      - '8191'
+    networks:
+      - resolver_net
+    restart: unless-stopped
+  gatekeeper:
+    build: .
+    ports:
+      - "${RESOLVER_BIND_ADDRESS:?Set RESOLVER_BIND_ADDRESS in .env}:${RESOLVER_PORT:?Set RESOLVER_PORT in .env}:8080"
+    volumes:
+      - ./domains.txt:/app/domains.txt:ro
+    networks:
+      - resolver_net
+    environment:
+      - FLARESOLVERR_URL=http://flaresolverr:8191
+    restart: unless-stopped
+    depends_on:
+      - flaresolverr
