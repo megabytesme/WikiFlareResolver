@@ -1,9 +1,11 @@
-﻿using System.Collections.Concurrent;
+﻿using Microsoft.AspNetCore.RateLimiting;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,7 +13,18 @@ builder.Services.AddHttpClient();
 builder.Services.AddSingleton<FlareSolverrSessionManager>();
 builder.Services.AddSingleton<DomainWhitelist>();
 
+builder.Services.AddRateLimiter(options =>
+{
+    options.AddFixedWindowLimiter("burst", opt =>
+    {
+        opt.PermitLimit = 250;
+        opt.Window = TimeSpan.FromSeconds(10);
+    });
+    options.RejectionStatusCode = 429;
+});
+
 var app = builder.Build();
+app.UseRateLimiter();
 
 app.MapPost("/v1/request", async (
     HttpContext context,
