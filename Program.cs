@@ -7,6 +7,7 @@ using System.Text.Json;
 
 using System.Threading.RateLimiting;
 
+if (args.Contains("--egress-proxy")) { await EgressProxy.Run(); return; }
 if (args.Contains("--self-test")) { await SecurityTests.Run(); return; }
 var builder = WebApplication.CreateBuilder(args);
 
