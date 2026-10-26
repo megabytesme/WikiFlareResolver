@@ -2,3 +2,6 @@
 obj/
 *.tar
 artifacts/
+.env
+secrets/
+__pycache__/

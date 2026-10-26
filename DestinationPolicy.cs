@@ -130,7 +130,7 @@ public sealed class SafeHttpTransport(DomainWhitelist whitelist)
             AutomaticDecompression = DecompressionMethods.All,
             ConnectCallback = (context, ct) => PublicConnector.Connect(context.DnsEndPoint.Host, context.DnsEndPoint.Port, ct)
         };
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(120) };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(120), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(session.UserAgent);
         for (var redirects = 0; redirects <= 10; redirects++)
         {

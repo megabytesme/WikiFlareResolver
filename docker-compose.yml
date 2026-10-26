@@ -1,24 +1,99 @@
 ﻿networks:
-  resolver_net:
-    driver: bridge
+  resolver_browser:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: ${RESOLVER_BRIDGE:?Set RESOLVER_BRIDGE in .env}
+    ipam:
+      config:
+        - subnet: ${RESOLVER_BROWSER_SUBNET:?Set RESOLVER_BROWSER_SUBNET in .env}
+  resolver_control:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${RESOLVER_CONTROL_SUBNET:?Set RESOLVER_CONTROL_SUBNET in .env}
+  resolver_public: {}
 services:
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    expose:
-      - '8191'
-    networks:
-      - resolver_net
-    restart: unless-stopped
-  gatekeeper:
+  egress:
+    image: resolver/gatekeeper:self-hosted
     build: .
+    command: ["--egress-proxy"]
+    user: "1654:1654"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    pids_limit: 64
+    cpus: 0.5
+    volumes:
+      - ${RESOLVER_DOMAINS_FILE:-./domains.txt}:/app/domains.txt:ro
+      - ${RESOLVER_EGRESS_DOMAINS_FILE:-./egress-domains.txt}:/app/egress-domains.txt:ro
+    environment:
+      PROXY_BIND: ${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}
+      CONTROL_BIND: ${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}
+      BROWSER_ADDRESS: ${RESOLVER_BROWSER_IP:?Set RESOLVER_BROWSER_IP in .env}
+    networks:
+      resolver_browser:
+        ipv4_address: ${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}
+      resolver_control:
+        ipv4_address: ${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}
+      resolver_public: {}
+    restart: "no"
+  flaresolverr:
+    image: resolver/browser:self-hosted
+    build:
+      context: .
+      dockerfile: browser/Dockerfile
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=768m,uid=10001,gid=10001
+      - /app/.config:rw,nosuid,nodev,size=64m,uid=10001,gid=10001
+      - /config:rw,nosuid,nodev,size=64m,uid=10001,gid=10001
+    shm_size: 256m
+    mem_limit: 2g
+    pids_limit: 256
+    cpus: 1.5
+    environment:
+      BROWSER_PROXY_URL: http://${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}:3128
+      LOG_LEVEL: ${RESOLVER_LOG_LEVEL:-info}
+      LOG_HTML: "false"
+    networks:
+      resolver_browser:
+        ipv4_address: ${RESOLVER_BROWSER_IP:?Set RESOLVER_BROWSER_IP in .env}
+    depends_on: [egress]
+    restart: "no"
+  gatekeeper:
+    image: resolver/gatekeeper:self-hosted
+    build: .
+    user: "1654:1654"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    pids_limit: 96
+    cpus: 0.75
     ports:
       - "${RESOLVER_BIND_ADDRESS:?Set RESOLVER_BIND_ADDRESS in .env}:${RESOLVER_PORT:?Set RESOLVER_PORT in .env}:8080"
     volumes:
-      - ./domains.txt:/app/domains.txt:ro
+      - ${RESOLVER_DOMAINS_FILE:-./domains.txt}:/app/domains.txt:ro
+    secrets:
+      - resolver_password
     networks:
-      - resolver_net
+      resolver_control:
+        ipv4_address: ${RESOLVER_GATEKEEPER_IP:?Set RESOLVER_GATEKEEPER_IP in .env}
+      resolver_public: {}
     environment:
-      - FLARESOLVERR_URL=http://flaresolverr:8191
-    restart: unless-stopped
-    depends_on:
-      - flaresolverr
+      FLARESOLVERR_URL: http://${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}:8191
+      BROWSER_PROXY_URL: http://${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}:3128
+      RESOLVER_USERNAME: ${RESOLVER_USERNAME:?Set RESOLVER_USERNAME in .env}
+      RESOLVER_PASSWORD_FILE: /run/secrets/resolver_password
+    depends_on: [flaresolverr]
+    restart: "no"
+secrets:
+  resolver_password:
+    file: ${RESOLVER_PASSWORD_PATH:?Set RESOLVER_PASSWORD_PATH in .env}

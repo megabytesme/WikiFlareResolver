@@ -1,0 +1,10 @@
+.git
+bin
+obj
+artifacts
+*.tar
+*.tar.gz
+.env
+secrets/
+__pycache__/
+HISTORY-REVIEW.local.md
