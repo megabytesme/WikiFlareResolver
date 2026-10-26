@@ -4,14 +4,16 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
+
 using System.Threading.RateLimiting;
 
+if (args.Contains("--self-test")) { await SecurityTests.Run(); return; }
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<FlareSolverrSessionManager>();
 builder.Services.AddSingleton<DomainWhitelist>();
+builder.Services.AddSingleton<SafeHttpTransport>();
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -38,7 +40,7 @@ app.MapPost("/v1/request", async (
         return;
     }
     
-    var uri = new Uri(request.Url);
+    var uri = whitelist.Validate(request.Url);
     var domain = uri.Host.StartsWith("www.") ? uri.Host.Substring(4) : uri.Host;
     var domainLock = sessionManager.GetDomainRequestLock(domain);
     await domainLock.WaitAsync();
@@ -48,19 +50,19 @@ app.MapPost("/v1/request", async (
         
         var session = await sessionManager.GetSession(domain);
 
-        var fastResponse = await sessionManager.MakeFastRequest(request.Url, session, request.PostData, isPost);
+        using var fastResponse = await sessionManager.MakeFastRequest(request.Url, session, request.PostData, isPost);
 
         var responseBytes = await fastResponse.Content.ReadAsByteArrayAsync();
 
         if (FlareSolverrSessionManager.IsCloudflareChallenge(responseBytes, fastResponse))
         {
             Console.WriteLine($"[CHALLENGE] Fast request for {request.Url} was blocked. Solving with FlareSolverr...");
-            var solvedResponse = await sessionManager.FetchWithFlareSolverr(request.Url, session, request.PostData, isPost);
+            using var solvedResponse = await sessionManager.FetchWithFlareSolverr(request.Url, session, request.PostData, isPost);
             await SendFinalResponse(context.Response, solvedResponse);
         }
         else
         {
-            var finalResponse = new HttpResponseMessage(fastResponse.StatusCode);
+            using var finalResponse = new HttpResponseMessage(fastResponse.StatusCode);
             finalResponse.Content = new ByteArrayContent(responseBytes);
             foreach(var header in fastResponse.Headers.Concat(fastResponse.Content.Headers))
             {
@@ -72,10 +74,14 @@ app.MapPost("/v1/request", async (
             await SendFinalResponse(context.Response, finalResponse);
         }
     }
+    catch (DestinationDeniedException)
+    {
+        await Results.Json(new { error = "Destination not permitted" }, statusCode: 403).ExecuteAsync(context);
+    }
     catch (Exception ex)
     {
         Console.WriteLine($"[ERROR] Unhandled exception for {request.Url}: {ex.Message}");
-        await Results.Json(new { error = "Proxy request failed", details = ex.Message }, statusCode: 500).ExecuteAsync(context);
+        await Results.Json(new { error = "Proxy request failed" }, statusCode: 500).ExecuteAsync(context);
     }
     finally
     {
@@ -116,52 +122,24 @@ public class SessionInfo
     public Timer? TtlTimer { get; set; }
 }
 
-public class DomainWhitelist
-{
-    private List<Regex> _patterns = new();
-    private readonly string _filePath = "/app/domains.txt";
-
-    public DomainWhitelist()
-    {
-        LoadPatterns();
-        var watcher = new FileSystemWatcher(Path.GetDirectoryName(_filePath)!);
-        watcher.Filter = Path.GetFileName(_filePath);
-        watcher.Changed += (s, e) => LoadPatterns();
-        watcher.EnableRaisingEvents = true;
-    }
-
-    private void LoadPatterns()
-    {
-        try
-        {
-            Console.WriteLine("[WHITELIST] Reloading domains.txt...");
-            var lines = File.ReadAllLines(_filePath)
-                .Select(l => l.Trim())
-                .Where(l => !string.IsNullOrEmpty(l));
-
-            _patterns = lines.Select(domain =>
-                new Regex($"^https?:\\/\\/([a-z0-9-]+\\.)?{Regex.Escape(domain)}\\/", RegexOptions.IgnoreCase | RegexOptions.Compiled)
-            ).ToList();
-            Console.WriteLine($"[WHITELIST] Loaded {_patterns.Count} domain patterns.");
-        }
-        catch (Exception ex) { Console.WriteLine($"[ERROR] Could not load domains.txt: {ex.Message}"); }
-    }
-
-    public bool IsAllowed(string url) => _patterns.Any(p => p.IsMatch(url));
-}
-
 public class FlareSolverrSessionManager
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly string _flaresolverrUrl;
+    private readonly SafeHttpTransport _transport;
+    private readonly DomainWhitelist _whitelist;
+    private readonly string _egressProxyUrl;
     private static readonly TimeSpan SessionTtl = TimeSpan.FromMinutes(10);
 
     private readonly ConcurrentDictionary<string, SessionInfo> _sessions = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _domainRequestLocks = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionCreationLocks = new();
 
-    public FlareSolverrSessionManager(IHttpClientFactory httpClientFactory, IConfiguration config)
+    public FlareSolverrSessionManager(IHttpClientFactory httpClientFactory, IConfiguration config, SafeHttpTransport transport, DomainWhitelist whitelist)
     {
+        _transport = transport;
+        _whitelist = whitelist;
+        _egressProxyUrl = config["BROWSER_PROXY_URL"] ?? throw new InvalidOperationException("BROWSER_PROXY_URL is required");
         _httpClientFactory = httpClientFactory;
         _flaresolverrUrl = config["FLARESOLVERR_URL"] ?? throw new InvalidOperationException("FLARESOLVERR_URL is required");
     }
@@ -190,7 +168,7 @@ public class FlareSolverrSessionManager
             var client = _httpClientFactory.CreateClient();
             var sessionId = $"session_{domain}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
 
-            var createRequest = new { cmd = "sessions.create", session = sessionId };
+            var createRequest = new { cmd = "sessions.create", session = sessionId, proxy = new { url = _egressProxyUrl } };
             var response = await client.PostAsJsonAsync($"{_flaresolverrUrl}/v1", createRequest);
             response.EnsureSuccessStatusCode();
 
@@ -208,18 +186,9 @@ public class FlareSolverrSessionManager
 
     public async Task<HttpResponseMessage> MakeFastRequest(string url, SessionInfo session, Dictionary<string, string>? postData, bool isPost)
     {
-        var handler = new HttpClientHandler { CookieContainer = session.Cookies, AutomaticDecompression = DecompressionMethods.All };
-        using var client = new HttpClient(handler);
-        client.DefaultRequestHeaders.UserAgent.ParseAdd(session.UserAgent);
-
-        if (isPost)
-        {
-            var content = new FormUrlEncodedContent(postData ?? new Dictionary<string, string>());
-            return await client.PostAsync(url, content);
-        }
-        return await client.GetAsync(url);
+        return await _transport.Send(url, session, postData, isPost);
     }
-    
+
     public async Task<HttpResponseMessage> FetchWithFlareSolverr(string url, SessionInfo session, Dictionary<string, string>? postData, bool isPost)
     {
         var client = _httpClientFactory.CreateClient();
@@ -246,9 +215,10 @@ public class FlareSolverrSessionManager
 
         var fsResponse = await response.Content.ReadFromJsonAsync<FlareSolverrResponse>();
         if (fsResponse?.Status != "ok" || fsResponse.Solution == null) 
-            throw new Exception($"FlareSolverr request failed: {fsResponse.Message}");
+            throw new Exception($"FlareSolverr request failed: {fsResponse?.Message}");
         
         var solution = fsResponse.Solution;
+        _whitelist.Validate(solution.Url ?? "");
         
         session.UserAgent = solution.UserAgent;
         // Browser cookies belong to the final page after redirects. CookieContainer
