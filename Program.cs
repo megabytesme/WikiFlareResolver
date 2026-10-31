@@ -4,12 +4,23 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 
 using System.Threading.RateLimiting;
 
 if (args.Contains("--egress-proxy")) { await EgressProxy.Run(); return; }
 if (args.Contains("--self-test")) { await SecurityTests.Run(); return; }
 var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
+// The secret is mounted as a file rather than embedded in Compose or an image.
+var username = builder.Configuration["RESOLVER_USERNAME"];
+var passwordFile = builder.Configuration["RESOLVER_PASSWORD_FILE"];
+if (string.IsNullOrWhiteSpace(username) || username.Contains(':') || string.IsNullOrWhiteSpace(passwordFile))
+    throw new InvalidOperationException("RESOLVER_USERNAME and RESOLVER_PASSWORD_FILE are required");
+var password = File.ReadAllText(passwordFile).TrimEnd('\r', '\n');
+if (password.Length < 24)
+    throw new InvalidOperationException("Resolver password must contain at least 24 characters");
+var expectedAuthorization = SHA256.HashData(Encoding.UTF8.GetBytes("Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(username + ":" + password))));
 
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<FlareSolverrSessionManager>();
@@ -27,7 +38,20 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    var supplied = SHA256.HashData(Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString()));
+    if (!CryptographicOperations.FixedTimeEquals(supplied, expectedAuthorization))
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        context.Response.Headers.WWWAuthenticate = "Basic realm=\"resolver\"";
+        return;
+    }
+    await next();
+});
 app.UseRateLimiter();
+
+var requestsInFlight = new SemaphoreSlim(4, 4);
 
 app.MapPost("/v1/request", async (
     HttpContext context,
@@ -35,6 +59,13 @@ app.MapPost("/v1/request", async (
     FlareSolverrSessionManager sessionManager,
     DomainWhitelist whitelist) =>
 {
+    if (!await requestsInFlight.WaitAsync(0, context.RequestAborted))
+    {
+        await Results.StatusCode(429).ExecuteAsync(context);
+        return;
+    }
+    try
+    {
     if (string.IsNullOrEmpty(request.Url) || !whitelist.IsAllowed(request.Url))
     {
         await Results.Json(new { error = "Domain not permitted" }, statusCode: 403).ExecuteAsync(context);
@@ -44,7 +75,7 @@ app.MapPost("/v1/request", async (
     var uri = whitelist.Validate(request.Url);
     var domain = uri.Host.StartsWith("www.") ? uri.Host.Substring(4) : uri.Host;
     var domainLock = sessionManager.GetDomainRequestLock(domain);
-    await domainLock.WaitAsync();
+    await domainLock.WaitAsync(context.RequestAborted);
     try
     {
         var isPost = request.PostData != null && request.PostData.Any();
@@ -57,7 +88,7 @@ app.MapPost("/v1/request", async (
 
         if (FlareSolverrSessionManager.IsCloudflareChallenge(responseBytes, fastResponse))
         {
-            Console.WriteLine($"[CHALLENGE] Fast request for {request.Url} was blocked. Solving with FlareSolverr...");
+            Console.WriteLine($"[CHALLENGE] Solving challenge for {domain}");
             using var solvedResponse = await sessionManager.FetchWithFlareSolverr(request.Url, session, request.PostData, isPost);
             await SendFinalResponse(context.Response, solvedResponse);
         }
@@ -81,14 +112,16 @@ app.MapPost("/v1/request", async (
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[ERROR] Unhandled exception for {request.Url}: {ex.Message}");
+        Console.WriteLine($"[ERROR] Request for {domain} failed: {ex.GetType().Name}");
         await Results.Json(new { error = "Proxy request failed" }, statusCode: 500).ExecuteAsync(context);
     }
     finally
     {
         domainLock.Release();
     }
-});
+    }
+    finally { requestsInFlight.Release(); }
+}).RequireRateLimiting("burst");
 
 async Task SendFinalResponse(HttpResponse httpResponse, HttpResponseMessage proxiedResponse)
 {
@@ -106,7 +139,7 @@ async Task SendFinalResponse(HttpResponse httpResponse, HttpResponseMessage prox
     await proxiedResponse.Content.CopyToAsync(httpResponse.Body);
 }
 
-app.Run("http://0.0.0.0:8080");
+app.Run(builder.Configuration["RESOLVER_LISTEN_URL"] ?? "http://0.0.0.0:8080");
 
 public class ProxyRequest
 {
@@ -133,8 +166,8 @@ public class FlareSolverrSessionManager
     private static readonly TimeSpan SessionTtl = TimeSpan.FromMinutes(10);
 
     private readonly ConcurrentDictionary<string, SessionInfo> _sessions = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _domainRequestLocks = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionCreationLocks = new();
+    private readonly SemaphoreSlim[] _domainRequestLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim _sessionCreationLock = new(1, 1);
 
     public FlareSolverrSessionManager(IHttpClientFactory httpClientFactory, IConfiguration config, SafeHttpTransport transport, DomainWhitelist whitelist)
     {
@@ -147,7 +180,7 @@ public class FlareSolverrSessionManager
     
     public SemaphoreSlim GetDomainRequestLock(string domain)
     {
-        return _domainRequestLocks.GetOrAdd(domain, _ => new SemaphoreSlim(1, 1));
+        return _domainRequestLocks[(int)((uint)StringComparer.Ordinal.GetHashCode(domain) % (uint)_domainRequestLocks.Length)];
     }
 
     public async Task<SessionInfo> GetSession(string domain)
@@ -159,11 +192,11 @@ public class FlareSolverrSessionManager
             return session;
         }
 
-        var domainLock = _sessionCreationLocks.GetOrAdd(domain, _ => new SemaphoreSlim(1, 1));
-        await domainLock.WaitAsync();
+        await _sessionCreationLock.WaitAsync();
         try
         {
             if (_sessions.TryGetValue(domain, out session)) return session;
+            if (_sessions.Count >= 8) throw new InvalidOperationException("Session capacity reached");
 
             Console.WriteLine($"[SESSION] Creating new FlareSolverr session for {domain}");
             var client = _httpClientFactory.CreateClient();
@@ -181,7 +214,7 @@ public class FlareSolverrSessionManager
         }
         finally
         {
-            domainLock.Release();
+            _sessionCreationLock.Release();
         }
     }
 
@@ -193,6 +226,7 @@ public class FlareSolverrSessionManager
     public async Task<HttpResponseMessage> FetchWithFlareSolverr(string url, SessionInfo session, Dictionary<string, string>? postData, bool isPost)
     {
         var client = _httpClientFactory.CreateClient();
+        client.MaxResponseContentBufferSize = 12 * 1024 * 1024;
         var payload = new Dictionary<string, object>
         {
             ["cmd"] = isPost ? "request.post" : "request.get",
