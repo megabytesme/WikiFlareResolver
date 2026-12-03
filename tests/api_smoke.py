@@ -23,4 +23,4 @@ with request('http://8.8.8.4:8080/v1/request', {'url':'http://fixture.test/form'
 with request('http://8.8.8.4:8080/v1/request', {'url':'http://fixture.test/cookie'}) as response:
     body = response.read().decode()
     assert response.status == 200 and 'cookie-preserved' in body, body
-print('PASS full Gatekeeper API -> fast challenge -> FlareSolverr browser POST fallback -> imported cookie fast GET')
+print('PASS full WikiFlareResolver API -> fast challenge -> FlareSolverr browser POST fallback -> imported cookie fast GET')

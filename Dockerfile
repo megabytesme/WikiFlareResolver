@@ -22,4 +22,4 @@ COPY --from=build /app/publish .
 
 EXPOSE 8080
 USER 1654:1654
-ENTRYPOINT ["dotnet", "Gatekeeper.dll"]
+ENTRYPOINT ["dotnet", "WikiFlareResolver.dll"]

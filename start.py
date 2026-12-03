@@ -14,7 +14,7 @@ REQUIRED_KEYS = (
     'RESOLVER_ACCOUNTS_PATH', 'RESOLVER_BIND_ADDRESS', 'RESOLVER_PORT',
     'RESOLVER_HTTPS_ENABLED', 'RESOLVER_DOMAINS',
     'RESOLVER_BROWSER_SUBNET', 'RESOLVER_PROXY_IP', 'RESOLVER_BROWSER_IP',
-    'RESOLVER_CONTROL_SUBNET', 'RESOLVER_CONTROL_IP', 'RESOLVER_GATEKEEPER_IP',
+    'RESOLVER_CONTROL_SUBNET', 'RESOLVER_CONTROL_IP', 'RESOLVER_API_IP',
     'RESOLVER_BRIDGE',
 )
 OPTIONAL_DEFAULTS = {
@@ -67,7 +67,7 @@ def main():
                 any(not any(net.subnet_of(pool) for pool in private_pools) for net in (browser_net, control_net))):
             raise ValueError()
         for net, names in ((browser_net, ('RESOLVER_PROXY_IP', 'RESOLVER_BROWSER_IP')),
-                           (control_net, ('RESOLVER_CONTROL_IP', 'RESOLVER_GATEKEEPER_IP'))):
+                           (control_net, ('RESOLVER_CONTROL_IP', 'RESOLVER_API_IP'))):
             addresses = [ipaddress.IPv4Address(config[n]) for n in names]
             if len(set(addresses)) != len(addresses) or any(a not in net or a in (net.network_address, net.broadcast_address, net.network_address + 1) for a in addresses):
                 raise ValueError()

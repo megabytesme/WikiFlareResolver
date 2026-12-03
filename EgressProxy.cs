@@ -3,7 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 
 // Only the browser bridge can reach this forward proxy. All destinations share the
-// DNS-to-socket public-address check used by Gatekeeper's fast path.
+// DNS-to-socket public-address check used by WikiFlareResolver's fast path.
 public static class EgressProxy
 {
     public static async Task Run()

@@ -14,7 +14,7 @@
   resolver_public: {}
 services:
   egress:
-    image: resolver/gatekeeper:self-hosted
+    image: resolver/wikiflareresolver:self-hosted
     build: .
     command: ["--egress-proxy"]
     user: "1654:1654"
@@ -66,8 +66,8 @@ services:
         ipv4_address: ${RESOLVER_BROWSER_IP:?Set RESOLVER_BROWSER_IP in .env}
     depends_on: [egress]
     restart: "no"
-  gatekeeper:
-    image: resolver/gatekeeper:self-hosted
+  wikiflareresolver:
+    image: resolver/wikiflareresolver:self-hosted
     build: .
     user: "1654:1654"
     read_only: true
@@ -82,7 +82,7 @@ services:
       - resolver_accounts
     networks:
       resolver_control:
-        ipv4_address: ${RESOLVER_GATEKEEPER_IP:?Set RESOLVER_GATEKEEPER_IP in .env}
+        ipv4_address: ${RESOLVER_API_IP:?Set RESOLVER_API_IP in .env}
       resolver_public: {}
     environment:
       FLARESOLVERR_URL: http://${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}:8191

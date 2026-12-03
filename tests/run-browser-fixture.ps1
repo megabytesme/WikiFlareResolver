@@ -24,7 +24,7 @@ try {
     $taskContainers += $taskOrigin
     Docker-Checked run -d --name $taskTrap --network $taskBrowserNet --ip 172.31.240.4 --cap-drop ALL --read-only --entrypoint python -e PORT=8000 -v "${taskRoot}/tests/fixture.py:/fixture.py:ro" local/resolver-browser:20261026 /fixture.py
     $taskContainers += $taskTrap
-    Docker-Checked create --name $taskProxy --network $taskBrowserNet --ip 172.31.240.2 --add-host fixture.test:8.8.8.3 --cap-drop ALL --read-only -v "${taskRoot}/artifacts/fixture-domains.txt:/app/domains.txt:ro" -v "${taskRoot}/artifacts/fixture-egress.txt:/app/egress-domains.txt:ro" local/resolver-gatekeeper-test:20261026 --egress-proxy
+    Docker-Checked create --name $taskProxy --network $taskBrowserNet --ip 172.31.240.2 --add-host fixture.test:8.8.8.3 --cap-drop ALL --read-only -e RESOLVER_DOMAINS=fixture.test,wikipedia.org local/wikiflareresolver-test:20261026 --egress-proxy
     $taskContainers += $taskProxy
     Docker-Checked network connect --ip 172.31.241.2 $taskControlNet $taskProxy
     Docker-Checked network connect --ip 8.8.8.2 $taskOriginNet $taskProxy
@@ -35,11 +35,11 @@ try {
     $taskApiBrowser = $taskId + '-api-browser'
     Docker-Checked run -d --name $taskApiBrowser --network $taskBrowserNet --ip 172.31.240.3 --cap-drop ALL --security-opt no-new-privileges:true --read-only --sysctl net.ipv6.conf.all.disable_ipv6=1 --tmpfs '/tmp:rw,nosuid,nodev,size=768m,uid=10001,gid=10001' --tmpfs '/app/.config:rw,nosuid,nodev,size=64m,uid=10001,gid=10001' -e BROWSER_PROXY_URL=http://172.31.240.2:3128 local/resolver-browser:20261026
     $taskContainers += $taskApiBrowser
-    $taskGatekeeper = $taskId + '-gatekeeper'
-    Docker-Checked create --name $taskGatekeeper --network $taskControlNet --ip 172.31.241.3 --add-host fixture.test:8.8.8.3 --cap-drop ALL --read-only -e FLARESOLVERR_URL=http://172.31.241.2:8191 -e BROWSER_PROXY_URL=http://172.31.240.2:3128 -e RESOLVER_USERNAME=fixture -e RESOLVER_PASSWORD_FILE=/app/fixture-password.txt -v "${taskRoot}/artifacts/fixture-password.txt:/app/fixture-password.txt:ro" -v "${taskRoot}/artifacts/fixture-domains.txt:/app/domains.txt:ro" local/resolver-gatekeeper-test:20261026
-    $taskContainers += $taskGatekeeper
-    Docker-Checked network connect --ip 8.8.8.4 $taskOriginNet $taskGatekeeper
-    Docker-Checked start $taskGatekeeper
+    $taskResolver = $taskId + '-wikiflareresolver'
+    Docker-Checked create --name $taskResolver --network $taskControlNet --ip 172.31.241.3 --add-host fixture.test:8.8.8.3 --cap-drop ALL --read-only -e FLARESOLVERR_URL=http://172.31.241.2:8191 -e BROWSER_PROXY_URL=http://172.31.240.2:3128 -e RESOLVER_USERNAME=fixture -e RESOLVER_PASSWORD_FILE=/app/fixture-password.txt -e RESOLVER_DOMAINS=fixture.test,wikipedia.org -e RESOLVER_HTTPS_ENABLED=false -v "${taskRoot}/artifacts/fixture-password.txt:/app/fixture-password.txt:ro" local/wikiflareresolver-test:20261026
+    $taskContainers += $taskResolver
+    Docker-Checked network connect --ip 8.8.8.4 $taskOriginNet $taskResolver
+    Docker-Checked start $taskResolver
     $taskApiClient = $taskId + '-api-client'
     Docker-Checked run --name $taskApiClient --network $taskOriginNet --ip 8.8.8.5 --cap-drop ALL --read-only --entrypoint python -v "${taskRoot}/tests/api_smoke.py:/api_smoke.py:ro" local/resolver-browser:20261026 /api_smoke.py
     $taskContainers += $taskApiClient
@@ -50,7 +50,7 @@ try {
 } finally {
     $ErrorActionPreference = 'Continue'
     $taskOwned = @(& docker ps -a --format '{{.Names}}' | Where-Object { $_.StartsWith($taskId + '-') })
-    foreach ($taskDiagnostic in $taskOwned | Where-Object { $_.EndsWith('-api-browser') -or $_.EndsWith('-gatekeeper') }) { & docker logs $taskDiagnostic }
+    foreach ($taskDiagnostic in $taskOwned | Where-Object { $_.EndsWith('-api-browser') -or $_.EndsWith('-wikiflareresolver') }) { & docker logs $taskDiagnostic }
     foreach ($taskContainer in $taskOwned) { & docker rm -f $taskContainer | Out-Null }
     foreach ($taskNetwork in $taskNetworks) { & docker network rm $taskNetwork | Out-Null }
 }

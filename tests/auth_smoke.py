@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env = dict(os.environ, RESOLVER_ACCOUNTS_FILE=str(accounts),
                RESOLVER_HTTP_PORT=str(port), RESOLVER_DOMAINS='wikipedia.org,fandom.com',
                FLARESOLVERR_URL='http://127.0.0.1:8191', BROWSER_PROXY_URL='http://127.0.0.1:3128')
-    process = subprocess.Popen(['dotnet', str(root / 'bin/Release/net8.0/Gatekeeper.dll')],
+    process = subprocess.Popen(['dotnet', str(root / 'bin/Release/net8.0/WikiFlareResolver.dll')],
                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
@@ -29,10 +29,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     break
             except OSError:
                 if process.poll() is not None:
-                    raise RuntimeError('Gatekeeper exited during startup')
+                    raise RuntimeError('WikiFlareResolver exited during startup')
                 time.sleep(.1)
         else:
-            raise RuntimeError('Gatekeeper did not start')
+            raise RuntimeError('WikiFlareResolver did not start')
         def request(authorization=None, body=b'{"url":"https://example.invalid/"}'):
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
             headers = {'Content-Type': 'application/json'}
