@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -35,10 +36,10 @@ public sealed class DomainWhitelist
 
 public sealed class DestinationPolicy
 {
-    private readonly HashSet<string> _domains;
+    private readonly FrozenSet<string> _domains;
     public DestinationPolicy(IEnumerable<string> domains) => _domains = domains
         .Select(d => d.Trim()).Where(d => d.Length != 0 && !d.StartsWith('#'))
-        .Select(CanonicalHost).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        .Select(CanonicalHost).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public Uri Validate(string input)
     {

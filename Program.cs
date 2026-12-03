@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.RateLimiting;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
@@ -193,7 +194,7 @@ static X509Certificate2 LoadTlsCertificate(IConfiguration config)
     {
         var pwFile = config["RESOLVER_TLS_PFX_PASSWORD_FILE"];
         var pw = !string.IsNullOrWhiteSpace(pwFile) ? File.ReadAllText(pwFile).TrimEnd('\r', '\n') : null;
-        return new X509Certificate2(pfxPath, pw);
+        return X509CertificateLoader.LoadPkcs12FromFile(pfxPath, pw);
     }
     var certPath = config["RESOLVER_TLS_CERT_PATH"];
     var keyPath = config["RESOLVER_TLS_KEY_PATH"];
@@ -381,6 +382,17 @@ public class FlareSolverrSessionManager
         return finalResponse;
     }
 
+    private static readonly SearchValues<string> ChallengeMarkers = SearchValues.Create(
+        [
+            "challenge-running",
+            "Just a second...",
+            "Just a moment...",
+            "Please stand by, while we are checking your browser...",
+            "Checking your browser before accessing",
+            "This process is automatic, you will be redirected to your requested content shortly."
+        ],
+        StringComparison.Ordinal);
+
     public static bool IsCloudflareChallenge(byte[] bodyBytes, HttpResponseMessage response)
     {
         if (response.StatusCode != HttpStatusCode.Forbidden && response.StatusCode != HttpStatusCode.ServiceUnavailable)
@@ -390,13 +402,7 @@ public class FlareSolverrSessionManager
         if (!contentType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var bodyString = Encoding.UTF8.GetString(bodyBytes);
-        return bodyString.Contains("challenge-running") ||
-               bodyString.Contains("Just a second...") ||
-               bodyString.Contains("Just a moment...") ||
-               bodyString.Contains("Please stand by, while we are checking your browser...") ||
-               bodyString.Contains("Checking your browser before accessing") ||
-               bodyString.Contains("This process is automatic, you will be redirected to your requested content shortly.");
+        return Encoding.UTF8.GetString(bodyBytes).AsSpan().ContainsAny(ChallengeMarkers);
     }
 
     private async void DestroySession(string key)
