@@ -64,6 +64,10 @@ Basic credentials are **not encrypted over HTTP**. The loopback listener is for 
 
 Run `dotnet build -c Release` and `RESOLVER_DOMAINS=wikipedia.org,xn--bcher-kva.example dotnet run --no-build -c Release -- --self-test` for source security checks. After building, `python3 tests/auth_smoke.py` tests multi-account authentication, environment allowlist, and request-size checks without external sites. The browser fixture under `tests/` needs Docker and built test images; it does not test the host firewall. Review dependencies, browser and image updates regularly. No test establishes the absence of vulnerabilities.
 
+## Licence
+
+This project is licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](LICENSE.md) licence.
+
 ## Third-party components
 
 This project uses [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) and Chromium inside the isolated browser container; review their respective licences and attribution requirements if redistributing images.
