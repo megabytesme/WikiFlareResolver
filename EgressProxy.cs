@@ -10,9 +10,14 @@ public static class EgressProxy
     {
         var listener = new TcpListener(IPAddress.Parse(Environment.GetEnvironmentVariable("PROXY_BIND") ?? throw new InvalidOperationException("PROXY_BIND is required")), 3128);
         var control = new TcpListener(IPAddress.Parse(Environment.GetEnvironmentVariable("CONTROL_BIND") ?? throw new InvalidOperationException("CONTROL_BIND is required")), 8191);
+        var domainsRaw = Environment.GetEnvironmentVariable("RESOLVER_DOMAINS")
+            ?? throw new InvalidOperationException("RESOLVER_DOMAINS is required");
+        var egressRaw = Environment.GetEnvironmentVariable("RESOLVER_EGRESS_DOMAINS") ?? "";
+        var allDomains = DomainWhitelist.ParseDomainList(domainsRaw)
+            .Concat(DomainWhitelist.ParseDomainList(egressRaw));
+        var policy = new DestinationPolicy(allDomains);
         listener.Start(128); control.Start(32);
-        await Task.WhenAll(Accept(listener, client => Handle(client, new DestinationPolicy(
-            File.ReadAllLines("/app/domains.txt").Concat(File.ReadAllLines("/app/egress-domains.txt"))))), Accept(control, RelayControl));
+        await Task.WhenAll(Accept(listener, client => Handle(client, policy)), Accept(control, RelayControl));
     }
 
     private static readonly SemaphoreSlim Connections = new(64);

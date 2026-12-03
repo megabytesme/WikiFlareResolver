@@ -12,10 +12,11 @@ launcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
 original_cwd = Path.cwd()
 original_platform = launcher.sys.platform
-VALID_ENV = """RESOLVER_USERNAME=fixture
-RESOLVER_PASSWORD_PATH=./secrets/resolver_password
+VALID_ENV = """RESOLVER_ACCOUNTS_PATH=./secrets/resolver_accounts
 RESOLVER_BIND_ADDRESS=127.0.0.1
 RESOLVER_PORT=8085
+RESOLVER_HTTPS_ENABLED=false
+RESOLVER_DOMAINS=wikipedia.org,fandom.com
 RESOLVER_BROWSER_SUBNET=172.31.240.0/29
 RESOLVER_PROXY_IP=172.31.240.2
 RESOLVER_BROWSER_IP=172.31.240.3
@@ -30,7 +31,7 @@ try:
         os.chdir(tmp)
         launcher.sys.platform = 'linux'
         (Path(tmp) / 'secrets').mkdir()
-        (Path(tmp) / 'secrets/resolver_password').write_text('only-a-test-password-0123456789')
+        (Path(tmp) / 'secrets/resolver_accounts').write_text('fixture:only-a-test-password-0123456789\n')
         env_file = Path(tmp) / '.env'
         env_file.write_text(VALID_ENV)
         calls = []
@@ -52,7 +53,7 @@ try:
             assert calls[3][:2] == ['sudo', 'env']
             assert calls[4][-1] == 'start'
             for bad_env in (
-                'RESOLVER_USERNAME=fixture\n',
+                'RESOLVER_ACCOUNTS_PATH=./secrets/resolver_accounts\n',
                 VALID_ENV.replace('RESOLVER_BRIDGE=br-resolver', 'RESOLVER_BRIDGE=bad;bridge'),
                 VALID_ENV.replace('RESOLVER_BROWSER_IP=172.31.240.3', 'RESOLVER_BROWSER_IP=192.168.1.2'),
                 VALID_ENV.replace('RESOLVER_BROWSER_SUBNET=172.31.240.0/29', 'RESOLVER_BROWSER_SUBNET=8.8.8.0/29'),

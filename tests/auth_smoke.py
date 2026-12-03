@@ -1,4 +1,4 @@
-﻿"""Exercise the real API locally without using external destinations."""
+﻿"""Exercise multi-account auth, env whitelist, and limits without external destinations."""
 import base64
 import http.client
 import os
@@ -13,11 +13,12 @@ with socket.socket() as probe:
     probe.bind(('127.0.0.1', 0))
     port = probe.getsockname()[1]
 with tempfile.TemporaryDirectory() as tmp:
-    password = 'only-a-test-password-0123456789'
-    secret = Path(tmp) / 'password'
-    secret.write_text(password, encoding='utf-8')
-    env = dict(os.environ, RESOLVER_USERNAME='fixture', RESOLVER_PASSWORD_FILE=str(secret),
-               RESOLVER_LISTEN_URL=f'http://127.0.0.1:{port}', DOMAINS_FILE=str(root / 'domains.txt'),
+    p1 = 'only-a-test-password-0123456789'
+    p2 = 'second-test-password-0123456789'
+    accounts = Path(tmp) / 'accounts'
+    accounts.write_text(f'alice:{p1}\nbob:{p2}\n', encoding='utf-8')
+    env = dict(os.environ, RESOLVER_ACCOUNTS_FILE=str(accounts),
+               RESOLVER_HTTP_PORT=str(port), RESOLVER_DOMAINS='wikipedia.org,fandom.com',
                FLARESOLVERR_URL='http://127.0.0.1:8191', BROWSER_PROXY_URL='http://127.0.0.1:3128')
     process = subprocess.Popen(['dotnet', str(root / 'bin/Release/net8.0/Gatekeeper.dll')],
                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -43,14 +44,16 @@ with tempfile.TemporaryDirectory() as tmp:
             response.read()
             connection.close()
             return result
-        valid = 'Basic ' + base64.b64encode(('fixture:' + password).encode()).decode()
+        alice = 'Basic ' + base64.b64encode(('alice:' + p1).encode()).decode()
+        bob = 'Basic ' + base64.b64encode(('bob:' + p2).encode()).decode()
         assert request() == 401
         assert request('Basic Zm9vOmJhcg==') == 401
-        assert request(valid) == 403  # authentication passed; destination denied
-        assert request(valid, b'x' * 65537) == 413
-        statuses = [request(valid) for _ in range(260)]
+        assert request(alice) == 403  # authentication passed; destination denied
+        assert request(bob) == 403    # second account also authenticated
+        assert request(alice, b'x' * 65537) == 413
+        statuses = [request(alice) for _ in range(260)]
         assert 429 in statuses, 'endpoint rate limit was not enforced'
-        print('PASS authentication, destination rejection, body and rate limits')
+        print('PASS multi-account auth, destination rejection, body and rate limits')
     finally:
         process.terminate()
         try:

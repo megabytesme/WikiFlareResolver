@@ -6,28 +6,31 @@ public sealed class DestinationDeniedException(string message) : Exception(messa
 
 public sealed class DomainWhitelist
 {
-    private readonly string _path = Environment.GetEnvironmentVariable("DOMAINS_FILE") ?? "/app/domains.txt";
-    private readonly object _reload = new();
-    private DestinationPolicy? _policy;
-    private DateTime _modified;
-    public DomainWhitelist() { Current(); }
-    private DestinationPolicy Current()
+    private readonly DestinationPolicy _policy;
+
+    public DomainWhitelist()
     {
-        lock (_reload)
+        var raw = Environment.GetEnvironmentVariable("RESOLVER_DOMAINS");
+        if (!string.IsNullOrWhiteSpace(raw))
         {
-            try {
-                var modified = File.GetLastWriteTimeUtc(_path);
-                if (_policy == null || modified != _modified) {
-                    var replacement = new DestinationPolicy(File.ReadAllLines(_path));
-                    _policy = replacement; _modified = modified;
-                }
-                return _policy;
-            }
-            catch (IOException) { throw new DestinationDeniedException("Destination policy unavailable"); }
+            _policy = new DestinationPolicy(ParseDomainList(raw));
+            return;
         }
+        var file = Environment.GetEnvironmentVariable("DOMAINS_FILE");
+        if (!string.IsNullOrWhiteSpace(file) && File.Exists(file))
+        {
+            _policy = new DestinationPolicy(File.ReadAllLines(file));
+            return;
+        }
+        throw new DestinationDeniedException("Destination policy unavailable");
     }
+
+    public static IEnumerable<string> ParseDomainList(string raw) =>
+        raw.Split(new[] { ',', ';', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+           .Where(d => d.Length > 0 && !d.StartsWith('#'));
+
     public bool IsAllowed(string url) { try { Validate(url); return true; } catch (DestinationDeniedException) { return false; } }
-    public Uri Validate(string url) => Current().Validate(url);
+    public Uri Validate(string url) => _policy.Validate(url);
 }
 
 public sealed class DestinationPolicy

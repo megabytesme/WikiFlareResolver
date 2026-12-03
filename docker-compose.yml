@@ -24,13 +24,12 @@ services:
     mem_limit: 192m
     pids_limit: 64
     cpus: 0.5
-    volumes:
-      - ${RESOLVER_DOMAINS_FILE:-./domains.txt}:/app/domains.txt:ro
-      - ${RESOLVER_EGRESS_DOMAINS_FILE:-./egress-domains.txt}:/app/egress-domains.txt:ro
     environment:
       PROXY_BIND: ${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}
       CONTROL_BIND: ${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}
       BROWSER_ADDRESS: ${RESOLVER_BROWSER_IP:?Set RESOLVER_BROWSER_IP in .env}
+      RESOLVER_DOMAINS: ${RESOLVER_DOMAINS:?Set RESOLVER_DOMAINS in .env}
+      RESOLVER_EGRESS_DOMAINS: ${RESOLVER_EGRESS_DOMAINS:-}
     networks:
       resolver_browser:
         ipv4_address: ${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}
@@ -78,11 +77,9 @@ services:
     pids_limit: 96
     cpus: 0.75
     ports:
-      - "${RESOLVER_BIND_ADDRESS:?Set RESOLVER_BIND_ADDRESS in .env}:${RESOLVER_PORT:?Set RESOLVER_PORT in .env}:8080"
-    volumes:
-      - ${RESOLVER_DOMAINS_FILE:-./domains.txt}:/app/domains.txt:ro
+      - "${RESOLVER_BIND_ADDRESS:?Set RESOLVER_BIND_ADDRESS in .env}:${RESOLVER_PORT:?Set RESOLVER_PORT in .env}:${RESOLVER_CONTAINER_PORT:-8080}"
     secrets:
-      - resolver_password
+      - resolver_accounts
     networks:
       resolver_control:
         ipv4_address: ${RESOLVER_GATEKEEPER_IP:?Set RESOLVER_GATEKEEPER_IP in .env}
@@ -90,10 +87,16 @@ services:
     environment:
       FLARESOLVERR_URL: http://${RESOLVER_CONTROL_IP:?Set RESOLVER_CONTROL_IP in .env}:8191
       BROWSER_PROXY_URL: http://${RESOLVER_PROXY_IP:?Set RESOLVER_PROXY_IP in .env}:3128
-      RESOLVER_USERNAME: ${RESOLVER_USERNAME:?Set RESOLVER_USERNAME in .env}
-      RESOLVER_PASSWORD_FILE: /run/secrets/resolver_password
+      RESOLVER_DOMAINS: ${RESOLVER_DOMAINS:?Set RESOLVER_DOMAINS in .env}
+      RESOLVER_ACCOUNTS_FILE: /run/secrets/resolver_accounts
+      RESOLVER_HTTPS_ENABLED: ${RESOLVER_HTTPS_ENABLED:?Set RESOLVER_HTTPS_ENABLED in .env}
+      RESOLVER_HTTP_PORT: "8080"
+      RESOLVER_HTTPS_PORT: "8443"
+      RESOLVER_TLS_CERT_PATH: ${RESOLVER_TLS_CERT_PATH:-}
+      RESOLVER_TLS_KEY_PATH: ${RESOLVER_TLS_KEY_PATH:-}
+      RESOLVER_MAX_SESSIONS: ${RESOLVER_MAX_SESSIONS:-16}
     depends_on: [flaresolverr]
     restart: "no"
 secrets:
-  resolver_password:
-    file: ${RESOLVER_PASSWORD_PATH:?Set RESOLVER_PASSWORD_PATH in .env}
+  resolver_accounts:
+    file: ${RESOLVER_ACCOUNTS_PATH:?Set RESOLVER_ACCOUNTS_PATH in .env}

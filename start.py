@@ -11,15 +11,19 @@ import sys
 ROOT = Path(__file__).resolve().parent
 os.chdir(ROOT)
 REQUIRED_KEYS = (
-    'RESOLVER_USERNAME', 'RESOLVER_PASSWORD_PATH', 'RESOLVER_BIND_ADDRESS', 'RESOLVER_PORT',
+    'RESOLVER_ACCOUNTS_PATH', 'RESOLVER_BIND_ADDRESS', 'RESOLVER_PORT',
+    'RESOLVER_HTTPS_ENABLED', 'RESOLVER_DOMAINS',
     'RESOLVER_BROWSER_SUBNET', 'RESOLVER_PROXY_IP', 'RESOLVER_BROWSER_IP',
     'RESOLVER_CONTROL_SUBNET', 'RESOLVER_CONTROL_IP', 'RESOLVER_GATEKEEPER_IP',
     'RESOLVER_BRIDGE',
 )
 OPTIONAL_DEFAULTS = {
-    'RESOLVER_DOMAINS_FILE': './domains.txt',
-    'RESOLVER_EGRESS_DOMAINS_FILE': './egress-domains.txt',
+    'RESOLVER_EGRESS_DOMAINS': '',
     'RESOLVER_LOG_LEVEL': 'info',
+    'RESOLVER_CONTAINER_PORT': '8080',
+    'RESOLVER_MAX_SESSIONS': '16',
+    'RESOLVER_TLS_CERT_PATH': '',
+    'RESOLVER_TLS_KEY_PATH': '',
 }
 
 
@@ -49,8 +53,8 @@ def main():
     missing = [key for key in REQUIRED_KEYS if key not in config]
     if missing:
         fail('Missing required .env keys: ' + ', '.join(missing))
-    if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', config['RESOLVER_USERNAME']):
-        fail('Set RESOLVER_USERNAME to 1–64 letters, digits, or . _ @ - characters.')
+    if config['RESOLVER_HTTPS_ENABLED'].lower() not in ('true', 'false'):
+        fail('RESOLVER_HTTPS_ENABLED must be true or false.')
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,15}', config['RESOLVER_BRIDGE']):
         fail('Invalid RESOLVER_BRIDGE.')
     try:
@@ -69,9 +73,22 @@ def main():
                 raise ValueError()
     except ValueError:
         fail('Invalid private subnet, IP address or port; reserve the first subnet address for Docker.')
-    secret = Path(config['RESOLVER_PASSWORD_PATH'])
-    if not secret.is_file() or len(secret.read_bytes().rstrip(b'\r\n')) < 24:
-        fail('Create the password file with at least 24 characters before starting.')
+    accounts = Path(config['RESOLVER_ACCOUNTS_PATH'])
+    if not accounts.is_file():
+        fail('Create the accounts file before starting.')
+    valid_accounts = 0
+    for raw in accounts.read_text(encoding='utf-8').splitlines():
+        line = raw.rstrip('\r\n')
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        if ':' not in line:
+            fail('Each account line must be username:password.')
+        user, password = line.split(':', 1)
+        if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,64}', user.strip()) or len(password) < 24:
+            fail('Each account must have a valid username and password of at least 24 characters.')
+        valid_accounts += 1
+    if valid_accounts == 0:
+        fail('Add at least one account to the accounts file before starting.')
     env = {k: v for k, v in os.environ.items() if not k.startswith('RESOLVER_')}
     env.update(config)
     compose = ['docker', 'compose', '--env-file', str(path)]

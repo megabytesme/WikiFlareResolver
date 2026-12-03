@@ -1,4 +1,0 @@
-# Browser supporting services; this does not expand Gatekeeper API destinations.
-challenges.cloudflare.com
-static.cloudflareinsights.com
-wikia.nocookie.net
